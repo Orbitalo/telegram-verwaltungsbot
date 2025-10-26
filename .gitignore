@@ -1,0 +1,6 @@
+vendor/
+*.log
+.env
+config.php
+composer.phar
+.DS_Store

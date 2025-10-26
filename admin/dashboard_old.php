@@ -1,0 +1,148 @@
+<?php
+session_start();
+if (!isset($_SESSION['logged_in']) || $_SESSION['logged_in'] !== true) {
+    header('Location: ../index.php');
+    exit;
+}
+
+$mysqli = new mysqli('localhost', 'telebot_user', 'astral66', 'telebot_db');
+
+// Bot Config laden
+$config = $mysqli->query("SELECT * FROM bot_config ORDER BY id DESC LIMIT 1")->fetch_assoc();
+$bot_configured = !empty($config['bot_token']);
+
+// Statistiken
+$user_count = $mysqli->query("SELECT COUNT(*) as count FROM users")->fetch_assoc()['count'];
+$message_count = $mysqli->query("SELECT COUNT(*) as count FROM messages")->fetch_assoc()['count'];
+?>
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Telegram Bot</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #f5f5f5;
+        }
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+        .header h1 {
+            display: inline-block;
+        }
+        .logout {
+            float: right;
+            background: rgba(255,255,255,0.2);
+            padding: 10px 20px;
+            border-radius: 5px;
+            text-decoration: none;
+            color: white;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 20px auto;
+            padding: 0 20px;
+        }
+        .nav {
+            background: white;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+        .nav a {
+            display: inline-block;
+            padding: 10px 20px;
+            margin-right: 10px;
+            background: #667eea;
+            color: white;
+            text-decoration: none;
+            border-radius: 5px;
+            transition: background 0.3s;
+        }
+        .nav a:hover, .nav a.active {
+            background: #764ba2;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+        .stat-card {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+        .stat-card h2 {
+            font-size: 36px;
+            color: #667eea;
+            margin-bottom: 10px;
+        }
+        .stat-card p {
+            color: #666;
+            font-size: 14px;
+        }
+        .alert {
+            background: #fff3cd;
+            border: 1px solid #ffc107;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        .alert a {
+            color: #856404;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🤖 Telegram Bot Dashboard</h1>
+        <a href="logout.php" class="logout">Abmelden</a>
+    </div>
+    
+    <div class="container">
+        <?php if (!$bot_configured): ?>
+            <div class="alert">
+                ⚠️ Bot noch nicht konfiguriert! Bitte gehe zu <a href="bot-config.php">Bot-Konfiguration</a>
+            </div>
+        <?php endif; ?>
+        
+        <div class="nav">
+            <a href="dashboard.php" class="active">📊 Dashboard</a>
+            <a href="bot-config.php">⚙️ Bot-Konfiguration</a>
+            <a href="users.php">👥 Benutzer</a>
+            <a href="messages.php">💬 Nachrichten</a>
+            <a href="artikel.php">📦 Artikel</a>
+            <a href="texte.php">📝 Texte</a>
+            <a href="keyboards.php">⌨️ Keyboards</a>
+            <a href="broadcast.php">📢 Broadcast</a>
+            <a href="reset.php">🔄 Reset</a>
+        </div>
+        
+        <div class="stats">
+            <div class="stat-card">
+                <h2><?= $user_count ?></h2>
+                <p>Registrierte Benutzer</p>
+            </div>
+            <div class="stat-card">
+                <h2><?= $message_count ?></h2>
+                <p>Gesendete Nachrichten</p>
+            </div>
+            <div class="stat-card">
+                <h2><?= $bot_configured ? '✅' : '❌' ?></h2>
+                <p>Bot Status</p>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

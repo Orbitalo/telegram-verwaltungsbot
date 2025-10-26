@@ -1,0 +1,365 @@
+<?php
+session_start();
+if (!isset($_SESSION['logged_in']) || $_SESSION['logged_in'] !== true) {
+    header('Location: ../index.php');
+    exit;
+}
+
+require '../vendor/autoload.php';
+
+use Longman\TelegramBot\Telegram;
+
+$mysqli = new mysqli('localhost', 'telebot_user', 'astral66', 'telebot_db');
+$success = '';
+$error = '';
+$info = '';
+
+// Bot Config laden
+$config = $mysqli->query("SELECT * FROM bot_config ORDER BY id DESC LIMIT 1")->fetch_assoc();
+
+// Hinweis für lokale IPs
+$server_ip = $_SERVER['SERVER_ADDR'] ?? '192.168.0.200';
+if (strpos($server_ip, '192.168.') === 0 || strpos($server_ip, '10.') === 0 || strpos($server_ip, '172.') === 0) {
+    $info = 'ℹ️ <strong>Lokale IP erkannt:</strong> Telegram akzeptiert keine lokalen IPs für Webhooks. Nutze stattdessen das <strong>Polling-Script</strong> (<code>php /var/www/telebot/polling.php</code>). Für Produktion benötigst du eine öffentliche Domain mit HTTPS.';
+}
+
+// Webhook setzen (wird bei lokaler IP fehlschlagen, aber das ist OK)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['set_webhook'])) {
+    $webhook_url = trim($_POST['webhook_url'] ?? '');
+    
+    if (empty($config['bot_token'])) {
+        $error = 'Bot nicht konfiguriert! Bitte zuerst Token eintragen.';
+    } elseif (empty($webhook_url)) {
+        $error = 'Webhook-URL ist erforderlich!';
+    } else {
+        try {
+            $telegram = new Telegram($config['bot_token'], $config['bot_username']);
+            $result = $telegram->setWebhook($webhook_url);
+            
+            if ($result->isOk()) {
+                $mysqli->query("DELETE FROM webhook_config");
+                $stmt = $mysqli->prepare("INSERT INTO webhook_config (webhook_url, is_active) VALUES (?, 1)");
+                $stmt->bind_param("s", $webhook_url);
+                $stmt->execute();
+                
+                $success = 'Webhook erfolgreich gesetzt!';
+            } else {
+                $error = 'Webhook konnte nicht gesetzt werden: ' . $result->getDescription();
+            }
+        } catch (Exception $e) {
+            $error = 'Fehler: ' . $e->getMessage();
+        }
+    }
+}
+
+// Webhook entfernen
+if (isset($_GET['delete_webhook'])) {
+    try {
+        $telegram = new Telegram($config['bot_token'], $config['bot_username']);
+        $result = $telegram->deleteWebhook();
+        
+        if ($result->isOk()) {
+            $mysqli->query("UPDATE webhook_config SET is_active = 0");
+            $success = 'Webhook erfolgreich entfernt!';
+        }
+    } catch (Exception $e) {
+        $error = 'Fehler: ' . $e->getMessage();
+    }
+}
+
+// Callback-Antwort speichern
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_callback'])) {
+    $callback_data = trim($_POST['callback_data'] ?? '');
+    $response_text = trim($_POST['response_text'] ?? '');
+    
+    if (empty($callback_data) || empty($response_text)) {
+        $error = 'Callback-Daten und Antwort-Text sind erforderlich!';
+    } else {
+        $stmt = $mysqli->prepare("INSERT INTO callback_responses (callback_data, response_text) VALUES (?, ?) ON DUPLICATE KEY UPDATE response_text = ?");
+        $stmt->bind_param("sss", $callback_data, $response_text, $response_text);
+        
+        if ($stmt->execute()) {
+            $success = 'Callback-Antwort gespeichert!';
+        } else {
+            $error = 'Fehler beim Speichern!';
+        }
+    }
+}
+
+// Callback-Antwort löschen
+if (isset($_GET['delete_callback'])) {
+    $id = intval($_GET['delete_callback']);
+    $mysqli->query("DELETE FROM callback_responses WHERE id = $id");
+    $success = 'Callback-Antwort gelöscht!';
+}
+
+// Webhook-Config laden
+$webhook_config = $mysqli->query("SELECT * FROM webhook_config ORDER BY id DESC LIMIT 1")->fetch_assoc();
+
+// Callback-Antworten laden
+$callbacks = $mysqli->query("SELECT * FROM callback_responses ORDER BY callback_data ASC");
+
+$suggested_webhook = "http://$server_ip/webhook.php";
+?>
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Webhook-Verwaltung</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #f5f5f5;
+        }
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+        .header h1 {
+            display: inline-block;
+        }
+        .logout {
+            float: right;
+            background: rgba(255,255,255,0.2);
+            padding: 10px 20px;
+            border-radius: 5px;
+            text-decoration: none;
+            color: white;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 20px auto;
+            padding: 0 20px;
+        }
+        .nav {
+            background: white;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+        .nav a {
+            display: inline-block;
+            padding: 10px 20px;
+            margin-right: 10px;
+            background: #667eea;
+            color: white;
+            text-decoration: none;
+            border-radius: 5px;
+            transition: background 0.3s;
+        }
+        .nav a:hover, .nav a.active {
+            background: #764ba2;
+        }
+        .card {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+        .form-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            color: #555;
+            font-weight: 500;
+        }
+        input[type="text"], textarea {
+            width: 100%;
+            padding: 12px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 14px;
+            font-family: inherit;
+        }
+        textarea {
+            min-height: 100px;
+            resize: vertical;
+        }
+        input:focus, textarea:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        button {
+            padding: 12px 30px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 5px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+        button:hover {
+            transform: translateY(-2px);
+        }
+        .success {
+            background: #d4edda;
+            color: #155724;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        .error {
+            background: #f8d7da;
+            color: #721c24;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        .info-box {
+            background: #e7f3ff;
+            border-left: 4px solid #2196F3;
+            padding: 15px;
+            margin-bottom: 20px;
+            font-size: 14px;
+        }
+        .info-box code {
+            background: #fff;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: monospace;
+        }
+        .warning-box {
+            background: #fff3cd;
+            border-left: 4px solid #ffc107;
+            padding: 15px;
+            margin-bottom: 20px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+        }
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+        th {
+            background: #667eea;
+            color: white;
+            font-weight: 500;
+        }
+        tr:hover {
+            background: #f5f5f5;
+        }
+        .callback-data {
+            font-family: monospace;
+            background: #e7f3ff;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 13px;
+        }
+        .two-columns {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+        @media (max-width: 768px) {
+            .two-columns {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🤖 Telegram Bot Dashboard</h1>
+        <a href="logout.php" class="logout">Abmelden</a>
+    </div>
+    
+    <div class="container">
+        <div class="nav">
+            <a href="dashboard.php">📊 Dashboard</a>
+            <a href="bot-config.php">⚙️ Bot-Konfiguration</a>
+            <a href="users.php">👥 Benutzer</a>
+            <a href="messages.php">💬 Nachrichten</a>
+            <a href="messages.php">💬 Nachrichten</a>
+            <a href="artikel.php">📦 Artikel</a>
+            <a href="keyboards.php">⌨️ Keyboards</a>
+            <a href="webhook.php" class="active">🔗 Webhook</a>
+            <a href="broadcast.php">📢 Broadcast</a>
+            <a href="reset.php">🔄 Reset</a>
+        </div>
+        
+        <?php if ($success): ?>
+            <div class="success"><?= htmlspecialchars($success) ?></div>
+        <?php endif; ?>
+        
+        <?php if ($error): ?>
+            <div class="error"><?= htmlspecialchars($error) ?></div>
+        <?php endif; ?>
+        
+        <?php if ($info): ?>
+            <div class="warning-box"><?= $info ?></div>
+        <?php endif; ?>
+        
+        <!-- Button-Antworten verwalten -->
+        <div class="card">
+            <h2 style="margin-bottom: 20px;">💬 Button-Antworten konfigurieren</h2>
+            
+            <div class="info-box">
+                <strong>ℹ️ So funktioniert's:</strong><br>
+                Wenn jemand auf einen Button klickt, sendet Telegram die <code>Callback-Daten</code> an deinen Bot. Hier legst du fest, welcher Text als Antwort gesendet wird.
+            </div>
+            
+            <form method="POST">
+                <div class="two-columns">
+                    <div class="form-group">
+                        <label>Callback-Daten (von deinem Keyboard) *</label>
+                        <input type="text" name="callback_data" placeholder="z.B. testbutton_plz" required>
+                        <small style="color: #666; display: block; margin-top: 5px;">
+                            Dies sind die Callback-Daten, die du beim Erstellen des Keyboards eingegeben hast.
+                        </small>
+                    </div>
+                    
+                    <div class="form-group">
+                        <label>Antwort-Text *</label>
+                        <textarea name="response_text" placeholder="Der Text, der gesendet wird, wenn jemand auf den Button klickt..." required></textarea>
+                    </div>
+                </div>
+                
+                <button type="submit" name="save_callback">💾 Antwort speichern</button>
+            </form>
+        </div>
+        
+        <!-- Gespeicherte Callback-Antworten -->
+        <div class="card">
+            <h2 style="margin-bottom: 20px;">📋 Konfigurierte Button-Antworten</h2>
+            
+            <?php if ($callbacks->num_rows > 0): ?>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Callback-Daten</th>
+                            <th>Antwort-Text</th>
+                            <th>Aktionen</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php while ($cb = $callbacks->fetch_assoc()): ?>
+                            <tr>
+                                <td><span class="callback-data"><?= htmlspecialchars($cb['callback_data']) ?></span></td>
+                                <td><?= htmlspecialchars(substr($cb['response_text'], 0, 100)) ?><?= strlen($cb['response_text']) > 100 ? '...' : '' ?></td>
+                                <td>
+                                    <a href="?delete_callback=<?= $cb['id'] ?>" style="color: #dc3545; text-decoration: none;" onclick="return confirm('Wirklich löschen?')">🗑️ Löschen</a>
+                                </td>
+                            </tr>
+                        <?php endwhile; ?>
+                    </tbody>
+                </table>
+            <?php else: ?>
+                <p style="text-align: center; color: #999; padding: 20px;">Noch keine Button-Antworten konfiguriert</p>
+            <?php endif; ?>
+        </div>
+    </div>
+</body>
+</html>
